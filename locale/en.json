@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Prompt Optimizer",
+    "description": "Optimize the composer draft with the model selected for the current conversation."
+  }
+}

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
@@ -107,6 +108,11 @@ test('client module registers the composer button slot and injects styles', asyn
   assert.equal(appended.length, 1)
   assert.equal(appended[0].id, 'dsh-prompt-optimizer-style')
   assert.match(appended[0].textContent, /\.dsh-po-btn/)
+  const expectedCss = fs.readFileSync(
+    path.resolve(import.meta.dirname, 'fixtures', 'client-styles.txt'),
+    'utf8'
+  )
+  assert.equal(appended[0].textContent, expectedCss)
 
   plugin.apply(ctx)
   assert.equal(appended.length, 1)

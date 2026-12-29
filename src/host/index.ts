@@ -18,18 +18,32 @@ export const name = PLUGIN_NAME
 export const inject = ['connection', 'webServer', 'agents', 'llm']
 
 export async function apply(ctx: HostContext): Promise<void> {
-  if (typeof ctx.connection.requestRejection !== 'function') {
-    // Legacy Connection RPC registration without WebServer route access.
-    ctx.connection.rpc?.handle?.(RPC_PREFIX, createLegacyHandler(ctx))
+  const webServer = ctx.webServer
+  if (webServer && typeof webServer.register === 'function') {
+    const legacyAuth = typeof ctx.connection.requestRejection === 'function'
+    const routeHandler = createRouteHandler(ctx, { requireOwnerPeer: !legacyAuth })
+    const register = (): unknown =>
+      webServer.register(
+        legacyAuth
+          ? { kind: 'prefix', path: RPC_PREFIX, handler: routeHandler }
+          : { kind: 'prefix', path: RPC_PREFIX, auth: 'required', handler: routeHandler }
+      )
+    if (typeof ctx.effect === 'function') {
+      ctx.effect(register, 'prompt-optimizer.route')
+    } else {
+      register()
+    }
     return
   }
 
-  const routeHandler = createRouteHandler(ctx)
-  const register = (): unknown =>
-    ctx.webServer.register({ kind: 'prefix', path: RPC_PREFIX, handler: routeHandler })
-  if (typeof ctx.effect === 'function') {
-    ctx.effect(register, 'prompt-optimizer.route')
-  } else {
-    register()
+  const rpc = ctx.connection.rpc
+  const handle = rpc?.handle
+  if (typeof handle === 'function') {
+    const register = (): unknown => handle.call(rpc, RPC_PREFIX, createLegacyHandler(ctx))
+    if (typeof ctx.effect === 'function') {
+      ctx.effect(register, 'prompt-optimizer.rpc')
+    } else {
+      register()
+    }
   }
 }

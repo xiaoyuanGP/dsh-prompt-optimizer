@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import { apply, inject, name } from '../index.js'
@@ -7,6 +8,7 @@ function createHarness(options = {}) {
   const recorded = { callConfig: undefined, streamOptions: undefined }
   let rejection
   let routeHandler
+  let registeredRoute
 
   const finish = options.finish ?? { kind: 'stop' }
   const chunks = options.chunks ?? ['优化后的提示词：\n', '请总结报告。']
@@ -14,11 +16,12 @@ function createHarness(options = {}) {
   const agent = options.noAgent ? undefined : { model: { current: () => selection } }
 
   const ctx = {
-    connection: {
-      requestRejection: () => rejection,
-    },
+    connection: options.noRequestRejection
+      ? { rpc: { handle: () => () => {} } }
+      : { requestRejection: () => rejection },
     webServer: {
       register: (route) => {
+        registeredRoute = route
         routeHandler = route.handler
         return () => {}
       },
@@ -46,7 +49,7 @@ function createHarness(options = {}) {
     logger: { warn: () => {} },
   }
 
-  function call(method, url, headers, payload) {
+  function call(method, url, headers, payload, peer) {
     return new Promise((resolve, reject) => {
       const req = Readable.from([Buffer.from(payload ?? '')])
       req.method = method
@@ -62,7 +65,7 @@ function createHarness(options = {}) {
           resolve(result)
         },
       }
-      Promise.resolve(routeHandler(req, res)).catch(reject)
+      Promise.resolve(routeHandler(req, res, peer)).catch(reject)
     })
   }
 
@@ -72,9 +75,18 @@ function createHarness(options = {}) {
       'POST',
       '/prompt-optimizer/optimize',
       { 'content-type': 'application/json', ...(extra.headers ?? {}) },
-      JSON.stringify({ type: 'client-request', rpcId, method: 'optimize', payload })
+      JSON.stringify({ type: 'client-request', rpcId, method: 'optimize', payload }),
+      extra.peer
     )
-    return { ...res, json: res.body ? JSON.parse(res.body) : undefined }
+    let json
+    if (res.body) {
+      try {
+        json = JSON.parse(res.body)
+      } catch {
+        json = undefined
+      }
+    }
+    return { ...res, json }
   }
 
   return {
@@ -87,6 +99,7 @@ function createHarness(options = {}) {
     },
     apply: () => apply(ctx),
     getRouteHandler: () => routeHandler,
+    getRegisteredRoute: () => registeredRoute,
   }
 }
 
@@ -97,6 +110,12 @@ test('metadata declares host services', () => {
   for (const service of ['connection', 'webServer', 'agents', 'llm']) {
     assert.ok(inject.includes(service))
   }
+})
+
+test('declares DSH 0.4.0-rc.1 compatibility range', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.equal(pkg.version, '0.1.4')
+  assert.match(pkg.engines.dsh, /(?:^|\|\|)\s*>=\s*0\.4\.0-rc\.1\s+<\s*0\.5\.0-0\s*$/)
 })
 
 test('optimizes with the model selected for the session and replaces the draft result', async () => {
@@ -203,13 +222,35 @@ test('enforces route shape and connection rejection', async () => {
   assert.equal(typeof handler, 'function')
 })
 
-test('uses connection.rpc.handle when requestRejection is unavailable', async () => {
+test('uses authenticated webServer route with owner peer when requestRejection is unavailable', async () => {
+  const harness = createHarness({ noRequestRejection: true })
+  await harness.apply()
+
+  const route = harness.getRegisteredRoute()
+  assert.equal(route.kind, 'prefix')
+  assert.equal(route.path, '/prompt-optimizer')
+  assert.equal(route.auth, 'required')
+
+  const denied = await harness.request(optimize('你好'), { peer: { principal: { kind: 'guest' } } })
+  assert.equal(denied.status, 403)
+
+  const missing = await harness.request(optimize('你好'))
+  assert.equal(missing.status, 403)
+
+  const allowed = await harness.request(optimize('你好'), { peer: { principal: { kind: 'owner' } } })
+  assert.equal(allowed.status, 200)
+  assert.deepEqual(allowed.json.result, { ok: true, value: { prompt: '请总结报告。' } })
+})
+
+test('uses connection.rpc.handle when webServer route registration is unavailable', async () => {
   const harness = createHarness()
   let registered
+  harness.ctx.webServer = undefined
   harness.ctx.connection = {
     rpc: {
       handle: (prefix, handler) => {
         registered = { prefix, handler }
+        return () => {}
       },
     },
   }

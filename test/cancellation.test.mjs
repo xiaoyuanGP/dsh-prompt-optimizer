@@ -32,12 +32,14 @@ function createHarness(options = {}) {
           },
         }
       : { requestRejection: () => undefined },
-    webServer: {
-      register(route) {
-        routeHandler = route.handler
-        return () => {}
-      },
-    },
+    webServer: options.legacy
+      ? undefined
+      : {
+          register(route) {
+            routeHandler = route.handler
+            return () => {}
+          },
+        },
     agents: {
       get: (sessionId) =>
         sessionId === 'session-1'

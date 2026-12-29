@@ -26,6 +26,10 @@ function createHandler(
   }
 }
 
+export interface RouteAuthOptions {
+  requireOwnerPeer?: boolean
+}
+
 export function createLegacyHandler(ctx: HostContext): ConnectionRpcHandler {
   const handle = createHandler(ctx)
   return async (endpoint, payload, signal, peer) => {
@@ -37,11 +41,12 @@ export function createLegacyHandler(ctx: HostContext): ConnectionRpcHandler {
 }
 
 export function createRouteHandler(
-  ctx: HostContext
-): (req: RequestLike, res: ResponseLike) => Promise<void> {
+  ctx: HostContext,
+  options: RouteAuthOptions = {}
+): (req: RequestLike, res: ResponseLike, peer?: ConnectionPeer) => Promise<void> {
   const handle = createHandler(ctx)
 
-  return async (req, res) => {
+  return async (req, res, peer) => {
     const controller = new AbortController()
     const abortRequest = (): void => {
       if (!controller.signal.aborted) controller.abort()
@@ -76,11 +81,19 @@ export function createRouteHandler(
         res.end()
         return
       }
-      const rejection = ctx.connection.requestRejection?.({ headers: req.headers })
-      if (rejection !== undefined) {
-        res.writeHead(rejection)
-        res.end(rejection === 401 ? 'unauthorized' : 'forbidden')
-        return
+      if (options.requireOwnerPeer === true) {
+        if (peer?.principal?.kind !== 'owner') {
+          res.writeHead(403)
+          res.end('forbidden')
+          return
+        }
+      } else {
+        const rejection = ctx.connection.requestRejection?.({ headers: req.headers })
+        if (rejection !== undefined) {
+          res.writeHead(rejection)
+          res.end(rejection === 401 ? 'unauthorized' : 'forbidden')
+          return
+        }
       }
       const contentType = String(req.headers['content-type'] ?? '')
         .split(';', 1)[0]

@@ -275,9 +275,9 @@ function createLegacyHandler(ctx) {
     return handle(endpoint, payload, signal);
   };
 }
-function createRouteHandler(ctx) {
+function createRouteHandler(ctx, options = {}) {
   const handle = createHandler(ctx);
-  return async (req, res) => {
+  return async (req, res, peer) => {
     const controller = new AbortController();
     const abortRequest = () => {
       if (!controller.signal.aborted) controller.abort();
@@ -307,11 +307,19 @@ function createRouteHandler(ctx) {
         res.end();
         return;
       }
-      const rejection = ctx.connection.requestRejection?.({ headers: req.headers });
-      if (rejection !== void 0) {
-        res.writeHead(rejection);
-        res.end(rejection === 401 ? "unauthorized" : "forbidden");
-        return;
+      if (options.requireOwnerPeer === true) {
+        if (peer?.principal?.kind !== "owner") {
+          res.writeHead(403);
+          res.end("forbidden");
+          return;
+        }
+      } else {
+        const rejection = ctx.connection.requestRejection?.({ headers: req.headers });
+        if (rejection !== void 0) {
+          res.writeHead(rejection);
+          res.end(rejection === 401 ? "unauthorized" : "forbidden");
+          return;
+        }
       }
       const contentType = String(req.headers["content-type"] ?? "").split(";", 1)[0].trim().toLowerCase();
       if (contentType !== "application/json") {
@@ -372,16 +380,29 @@ function createRouteHandler(ctx) {
 var name = PLUGIN_NAME;
 var inject = ["connection", "webServer", "agents", "llm"];
 async function apply(ctx) {
-  if (typeof ctx.connection.requestRejection !== "function") {
-    ctx.connection.rpc?.handle?.(RPC_PREFIX, createLegacyHandler(ctx));
+  const webServer = ctx.webServer;
+  if (webServer && typeof webServer.register === "function") {
+    const legacyAuth = typeof ctx.connection.requestRejection === "function";
+    const routeHandler = createRouteHandler(ctx, { requireOwnerPeer: !legacyAuth });
+    const register = () => webServer.register(
+      legacyAuth ? { kind: "prefix", path: RPC_PREFIX, handler: routeHandler } : { kind: "prefix", path: RPC_PREFIX, auth: "required", handler: routeHandler }
+    );
+    if (typeof ctx.effect === "function") {
+      ctx.effect(register, "prompt-optimizer.route");
+    } else {
+      register();
+    }
     return;
   }
-  const routeHandler = createRouteHandler(ctx);
-  const register = () => ctx.webServer.register({ kind: "prefix", path: RPC_PREFIX, handler: routeHandler });
-  if (typeof ctx.effect === "function") {
-    ctx.effect(register, "prompt-optimizer.route");
-  } else {
-    register();
+  const rpc = ctx.connection.rpc;
+  const handle = rpc?.handle;
+  if (typeof handle === "function") {
+    const register = () => handle.call(rpc, RPC_PREFIX, createLegacyHandler(ctx));
+    if (typeof ctx.effect === "function") {
+      ctx.effect(register, "prompt-optimizer.rpc");
+    } else {
+      register();
+    }
   }
 }
 export {

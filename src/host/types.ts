@@ -98,7 +98,8 @@ export interface WebServerService {
   register(route: {
     kind: 'prefix'
     path: string
-    handler: (req: RequestLike, res: ResponseLike) => Promise<void>
+    auth?: 'required'
+    handler: (req: RequestLike, res: ResponseLike, peer?: ConnectionPeer) => Promise<void>
   }): unknown
 }
 

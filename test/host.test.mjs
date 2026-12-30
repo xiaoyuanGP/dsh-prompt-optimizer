@@ -112,9 +112,9 @@ test('metadata declares host services', () => {
   }
 })
 
-test('declares DSH 0.4.0-rc.1 compatibility range', () => {
+test('declares DSH 0.4.0-rc.2 compatibility range', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-  assert.equal(pkg.version, '0.1.4')
+  assert.equal(pkg.version, '0.1.5')
   assert.match(pkg.engines.dsh, /(?:^|\|\|)\s*>=\s*0\.4\.0-rc\.1\s+<\s*0\.5\.0-0\s*$/)
 })
 

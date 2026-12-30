@@ -1,6 +1,6 @@
 {
   "name": "dsh-prompt-optimizer",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "description": "Optimize the composer draft with the model selected for the current conversation.",
   "repository": {
